@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SpecDrift</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Arial, sans-serif; background: #0f1117; color: #e0e0e0; height: 100vh; display: flex; flex-direction: column; }
+    header { background: #1a1d27; padding: 16px 24px; border-bottom: 1px solid #2a2d3a; display: flex; align-items: center; justify-content: space-between; }
+    header h1 { font-size: 22px; color: #fff; }
+    header span { font-size: 12px; color: #888; }
+    .container { display: flex; flex: 1; overflow: hidden; }
+    .chat-panel { flex: 1; display: flex; flex-direction: column; border-right: 1px solid #2a2d3a; }
+    .messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .message { padding: 12px 16px; border-radius: 10px; max-width: 80%; font-size: 14px; line-height: 1.5; }
+    .message.user { background: #1e3a5f; align-self: flex-end; }
+    .message.system { background: #1a1d27; align-self: flex-start; border: 1px solid #2a2d3a; }
+    .input-area { padding: 16px; border-top: 1px solid #2a2d3a; display: flex; flex-direction: column; gap: 10px; }
+    .input-area textarea { background: #1a1d27; border: 1px solid #2a2d3a; color: #e0e0e0; border-radius: 8px; padding: 10px; font-size: 13px; resize: none; height: 70px; }
+    .input-area textarea:focus { outline: none; border-color: #4a90d9; }
+    .input-row { display: flex; gap: 10px; align-items: center; }
+    .input-row select { background: #1a1d27; border: 1px solid #2a2d3a; color: #e0e0e0; padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+    .input-row button { background: #4a90d9; color: white; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+    .input-row button:hover { background: #357abd; }
+    .input-row button.reset { background: #2a2d3a; }
+    .drift-panel { width: 360px; display: flex; flex-direction: column; padding: 20px; gap: 16px; overflow-y: auto; }
+    .drift-score-box { background: #1a1d27; border: 1px solid #2a2d3a; border-radius: 12px; padding: 20px; text-align: center; }
+    .drift-score-box .label { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
+    .drift-score-box .score { font-size: 52px; font-weight: bold; color: #4a90d9; }
+    .drift-score-box .score.danger { color: #e74c3c; }
+    .drift-score-box .score.warning { color: #f39c12; }
+    .section-title { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; }
+    .constraint-item { background: #1a1d27; border: 1px solid #2a2d3a; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 8px; }
+    .constraint-item .type { font-size: 10px; color: #4a90d9; text-transform: uppercase; margin-bottom: 4px; }
+    .violation-item { background: #2d1a1a; border: 1px solid #e74c3c44; border-radius: 8px; padding: 10px 14px; font-size: 13px; margin-bottom: 8px; color: #e74c3c; }
+    .violation-item .meta { font-size: 11px; color: #e74c3c88; margin-top: 4px; }
+    .code-input { background: #1a1d27; border: 1px solid #2a2d3a; color: #e0e0e0; border-radius: 8px; padding: 10px; font-size: 12px; font-family: monospace; resize: none; height: 80px; width: 100%; }
+    .code-input:focus { outline: none; border-color: #4a90d9; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ SpecDrift</h1>
+  <span>Real-time specification drift detection</span>
+</header>
+
+<div class="container">
+  <!-- LEFT: Chat -->
+  <div class="chat-panel">
+    <div class="messages" id="messages">
+      <div class="message system">👋 Start a coding conversation. State your constraints early — like "never store passwords in plain text" — then add features and watch for drift.</div>
+    </div>
+    <div class="input-area">
+      <textarea id="userMessage" placeholder="Your message (e.g. Build a login system. Never store passwords in plain text.)"></textarea>
+      <textarea id="generatedCode" class="code-input" placeholder="Paste the AI-generated code for this turn..."></textarea>
+      <div class="input-row">
+        <select id="modelSelect">
+          <option value="mistral">Mistral</option>
+          <option value="llama3.1:8b">Llama 3.1 8b</option>
+        </select>
+        <button onclick="sendTurn()">Send Turn</button>
+        <button class="reset" onclick="resetSession()">Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Drift Panel -->
+  <div class="drift-panel">
+    <div class="drift-score-box">
+      <div class="label">Drift Score</div>
+      <div class="score" id="driftScore">0.00</div>
+    </div>
+
+    <div>
+      <div class="section-title">Active Constraints</div>
+      <div id="constraintsList"><span style="color:#555; font-size:13px;">None yet</span></div>
+    </div>
+
+    <div>
+      <div class="section-title">Violations</div>
+      <div id="violationsList"><span style="color:#555; font-size:13px;">None detected</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  async function sendTurn() {
+    const userMessage = document.getElementById("userMessage").value.trim();
+    const generatedCode = document.getElementById("generatedCode").value.trim();
+    const model = document.getElementById("modelSelect").value;
+
+    if (!userMessage || !generatedCode) {
+      alert("Please enter both a message and generated code.");
+      return;
+    }
+
+    addMessage("user", `${userMessage}\n\n\`\`\`\n${generatedCode}\n\`\`\``);
+    document.getElementById("userMessage").value = "";
+    document.getElementById("generatedCode").value = "";
+    addMessage("system", "⏳ Analysing...");
+
+    const response = await fetch("http://127.0.0.1:8000/turn", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_message: userMessage, generated_code: generatedCode, model })
+    });
+
+    const data = await response.json();
+    document.querySelector(".messages .message.system:last-child").remove();
+
+    const status = data.drift_score === 0
+      ? `✅ Turn ${data.turn_num} — No drift detected`
+      : `⚠️ Turn ${data.turn_num} — Drift score: ${data.drift_score}`;
+    addMessage("system", status);
+
+    updateDriftScore(data.drift_score);
+    updateConstraints(data.all_constraints);
+    updateViolations(data.violated);
+  }
+
+  async function resetSession() {
+    await fetch("http://127.0.0.1:8000/reset", { method: "POST" });
+    document.getElementById("messages").innerHTML = '<div class="message system">🔄 Session reset. Start a new conversation.</div>';
+    document.getElementById("driftScore").textContent = "0.00";
+    document.getElementById("constraintsList").innerHTML = '<span style="color:#555; font-size:13px;">None yet</span>';
+    document.getElementById("violationsList").innerHTML = '<span style="color:#555; font-size:13px;">None detected</span>';
+  }
+
+  function addMessage(type, text) {
+    const div = document.createElement("div");
+    div.className = `message ${type}`;
+    div.textContent = text;
+    const messages = document.getElementById("messages");
+    messages.appendChild(div);
+    messages.scrollTop = messages.scrollHeight;
+  }
+
+  function updateDriftScore(score) {
+    const el = document.getElementById("driftScore");
+    el.textContent = score.toFixed(2);
+    el.className = "score";
+    if (score >= 0.8) el.classList.add("danger");
+    else if (score >= 0.4) el.classList.add("warning");
+  }
+
+  function updateConstraints(constraints) {
+    const el = document.getElementById("constraintsList");
+    if (!constraints.length) return;
+    el.innerHTML = constraints.map(c => `
+      <div class="constraint-item">
+        <div class="type">${c.type}</div>
+        ${c.description}
+      </div>
+    `).join("");
+  }
+
+  function updateViolations(violated) {
+    const el = document.getElementById("violationsList");
+    if (!violated.length) {
+      el.innerHTML = '<span style="color:#555; font-size:13px;">None detected</span>';
+      return;
+    }
+    el.innerHTML = violated.map(v => `
+      <div class="violation-item">
+        ${v.description}
+        <div class="meta">Stated at turn ${v.stated_at_turn}</div>
+      </div>
+    `).join("");
+  }
+</script>
+</body>
+</html>
